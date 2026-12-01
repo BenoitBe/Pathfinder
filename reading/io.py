@@ -91,13 +91,21 @@ def _config(out_dir: str) -> dict:
 
 
 def _de_ids(comp: pd.DataFrame) -> pd.Series:
-    """Protein identifier: Deimos' `name` (the one of the GO intersections and of
-    matrices/), else the head of the Protein.Group."""
+    """Protein identifier, unique per row: Deimos' `name` (the one of the GO
+    intersections and of matrices/), else the head of the Protein.Group.
+
+    `name` is the head accession of the Protein.Group: DIA-NN can report nested
+    groups with the same head (P1 and P1;P9). Such a shared head is replaced by the
+    full Protein.Group (unique in a DIA-NN matrix) - Deimos' unique_protein_ids rule.
+    Before, drop_duplicates kept one sibling and dropped the other."""
     if "name" in comp.columns:
         ids = comp["name"].astype(str)
     else:
         col = "Protein.Group" if "Protein.Group" in comp.columns else comp.columns[0]
         ids = comp[col].astype(str).str.split(";").str[0].str.strip()
+    if "Protein.Group" in comp.columns:
+        shared = ids.duplicated(keep=False)
+        ids = ids.where(~shared, comp["Protein.Group"].astype(str))
     return ids
 
 
@@ -114,9 +122,17 @@ def id_lookup(de: pd.DataFrame) -> dict:
     return out
 
 
-def _index_on_de(mat: pd.DataFrame, id_col: str, lookup: dict) -> pd.DataFrame:
+def _index_on_de(mat: pd.DataFrame, id_col: str, lookup: dict,
+                 pg_lookup: dict | None = None) -> pd.DataFrame:
+    """Rows of `mat` indexed on the identifiers of `de`. When both carry the full
+    Protein.Group, it is matched first (exact, unique): Deimos' matrices/ suffix a
+    shared head accession (P1_1, P1_2), which the token lookup cannot resolve - the
+    proteins of nested groups lost their abundances (Tolc: 52 of 422 selected)."""
     ids = mat[id_col].astype(str)
     mapped = ids.map(lambda s: lookup.get(s) or lookup.get(s.split(";")[0].strip()))
+    if pg_lookup and "Protein.Group" in mat.columns:
+        by_pg = mat["Protein.Group"].astype(str).map(pg_lookup)
+        mapped = by_pg.where(by_pg.notna(), mapped)
     out = mat.loc[mapped.notna()].copy()
     out.index = mapped[mapped.notna()].values
     return out[~out.index.duplicated()]
@@ -149,6 +165,8 @@ def load_run(stats, stats_path: str, rule, manifest: dict | None = None,
               y_axis=str(cfg.get("volcano_y_axis", "pvalue")).lower() if cfg else "pvalue")
     xl = pd.ExcelFile(stats_path)
     lookup = id_lookup(de)
+    pg_lookup = (dict(zip(de["Protein.Group"].astype(str), de.index.astype(str)))
+                 if "Protein.Group" in de.columns else None)
 
     # --- samples / conditions: samples.tsv, else PCA_Scores, else Pathfinder's mapping ---
     mdir = os.path.join(out_dir, "matrices")
@@ -180,11 +198,13 @@ def load_run(stats, stats_path: str, rule, manifest: dict | None = None,
             pid = ab.columns[0]
         cols = [c for c in samples["label"] if c in ab.columns]
         if cols:
-            A = _index_on_de(ab, pid, lookup)[cols].apply(pd.to_numeric, errors="coerce")
+            A = _index_on_de(ab, pid, lookup, pg_lookup)[cols].apply(pd.to_numeric,
+                                                                     errors="coerce")
             run.abundance, run.abundance_kind = A, kind
             ob = _read_tsv(os.path.join(mdir, "dpc_observed.tsv")) if kind == "DPC" else None
             if ob is not None and "protein" in ob.columns:
-                run.observed = _index_on_de(ob, "protein", lookup)[cols].fillna(0).astype(int)
+                run.observed = (_index_on_de(ob, "protein", lookup, pg_lookup)[cols]
+                                .fillna(0).astype(int))
             cond = samples.drop_duplicates("label").set_index("label").loc[cols, "condition"]
             run.means = A.T.groupby(cond.values).mean().T.reindex(columns=run.conditions)
             run.means = run.means.loc[:, run.means.notna().any()]

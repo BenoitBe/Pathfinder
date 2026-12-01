@@ -63,6 +63,18 @@
   own choice still wins: `localStorage` is read before the default applies.
 
 ### Fixed
+- **Biological reading: proteins of nested DIA-NN groups lost their abundances**
+  (2026-12-01). Deimos' `name` is the head accession of the Protein.Group; DIA-NN can report
+  nested groups with the same head (`P1` and `P1;P9`). `load_run` dropped one of the two
+  (`drop_duplicates` on `name`) and could not match Deimos' `matrices/` rows, whose
+  identifiers are suffixed for a shared head (`P1_1`, `P1_2`): on a real run (Tolc, human
+  UniProt with TrEMBL) the response programmes covered 370 of the 422 selected proteins, the
+  52 missing being exactly those with a shared `name`. Identifiers are now unique (shared
+  head -> full Protein.Group, Deimos' `unique_protein_ids` rule) and matrix rows are matched
+  on the full Protein.Group first; same run: 422/422. Runs without nested groups unchanged.
+- **Summary: BH-adjusted p-values were written `p=`** (PC × condition association, WGCNA
+  module tests, cards). They now read `p.adj=` where the value is BH-adjusted; raw p-values
+  keep `p=`. Wording only.
 - **The whole *Biological reading* tab vanished on Python 3.11** (`SyntaxError:
   unterminated string literal`, `reading/svg.py`): the dynamic-range figure used an
   f-string whose expression spanned two source lines, which only became legal in 3.12

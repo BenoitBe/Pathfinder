@@ -61,6 +61,7 @@ def _design_section(explore):
 
     captured, batch = [], []
     pcol = "p_adj_BH" if "p_adj_BH" in assoc.columns else "p_value"
+    plab = "p.adj" if pcol == "p_adj_BH" else "p"     # BH sur les PC, pas une p brute
     for pc in assoc.index:
         eps2, p, var = assoc.loc[pc, "epsilon2"], assoc.loc[pc, pcol], ve.get(pc, 0)
         if pd.notna(p) and p < P_ADJ_THR and eps2 >= EFF_MED:
@@ -69,7 +70,7 @@ def _design_section(explore):
             batch.append((pc, var, eps2, p))
 
     if captured:
-        parts = [f"{pc} ({var:.0f}% var., ε²={eps2:.2f}, p={_fmt_p(p)})" for pc, var, eps2, p in captured]
+        parts = [f"{pc} ({var:.0f}% var., ε²={eps2:.2f}, {plab}={_fmt_p(p)})" for pc, var, eps2, p in captured]
         best_p = min(p for _, _, _, p in captured)
         strong = any(e >= EFF_LARGE for _, _, e, _ in captured)
         if best_p < 0.05 and strong:
@@ -80,7 +81,7 @@ def _design_section(explore):
             # effect size can be large while the test misses significance: few
             # replicates per group leave little power, especially with many groups.
             verdict = (f"the effect is large but does not reach significance after "
-                       f"correction (best p={_fmt_p(best_p)}, {min_n} replicates per group "
+                       f"correction (best {plab}={_fmt_p(best_p)}, {min_n} replicates per group "
                        f"for {k} groups): treat it as a consistent trend, not a proof")
         lines.append(f"Condition structures the variance on {', '.join(parts)} — {verdict}.")
     else:
@@ -88,7 +89,7 @@ def _design_section(explore):
                      "or variance dominated by other factors.")
     for pc, var, eps2, p in batch:
         lines.append(f"⚠ {pc} carries {var:.0f}% of the variance with no link to condition "
-                     f"(p={_fmt_p(p)}) — suspect a batch effect or a technical covariate.")
+                     f"({plab}={_fmt_p(p)}) — suspect a batch effect or a technical covariate.")
     return lines
 
 
@@ -464,7 +465,7 @@ def _wgcna_section(wgcna):
     if a is not None and not a.empty:
         hits = a[(~a["is_grey"]) & (a["p_adj_BH"] < P_ADJ_THR) & (a["effect"] >= EFF_LARGE)]
         if len(hits):
-            parts = [f"{r['module']} (effect={r['effect']:.2f}, p={_fmt_p(r['p_adj_BH'])})"
+            parts = [f"{r['module']} (effect={r['effect']:.2f}, p.adj={_fmt_p(r['p_adj_BH'])})"
                      for _, r in hits.head(3).iterrows()]
             lines.append(f"Module eigengenes tracking the condition: {', '.join(parts)} — "
                          "these modules respond to the design.")
@@ -491,7 +492,7 @@ def _wgcna_section(wgcna):
             rule = wgcna.get("core_set_rule", "the core protein signature")
             lines.append(f"The top-ranked proteins ({rule}) concentrate in module "
                          f"{r['module']} ({int(r['n_core'])}/{int(r['n_proteins'])} of its "
-                         f"proteins, p={_fmt_p(r['p_adj_BH'])}) — they are co-expressed, not "
+                         f"proteins, p.adj={_fmt_p(r['p_adj_BH'])}) — they are co-expressed, not "
                          "scattered across the network.")
         else:
             lines.append("The core signature is not concentrated in any module: recurrent "
@@ -510,6 +511,7 @@ def _headline(stats, meta_go, explore, prots, wgcna):
     assoc = explore["pc_factor"].set_index("PC")
     ve = {f"PC{i+1}": float(v) for i, v in enumerate(explore["pca"]["var_exp"])}
     pcol = "p_adj_BH" if "p_adj_BH" in assoc.columns else "p_value"
+    plab = "p.adj" if pcol == "p_adj_BH" else "p"
     good = [(pc, ve.get(pc, 0), assoc.loc[pc, "epsilon2"], assoc.loc[pc, pcol])
             for pc in assoc.index
             if pd.notna(assoc.loc[pc, pcol]) and assoc.loc[pc, pcol] < P_ADJ_THR
@@ -521,7 +523,7 @@ def _headline(stats, meta_go, explore, prots, wgcna):
         pc, var, eps2, p = max(good, key=lambda t: t[1])
         sig = p < 0.05
         cards.append({"label": "Design", "value": f"{pc} · {var:.0f}% var.",
-                      "detail": f"ε²={eps2:.2f}, p={_fmt_p(p)}" + ("" if sig else " (trend)"),
+                      "detail": f"ε²={eps2:.2f}, {plab}={_fmt_p(p)}" + ("" if sig else " (trend)"),
                       "level": "ok" if sig else "warn"})
     else:
         cards.append({"label": "Design", "value": "not captured", "level": "warn",
@@ -558,9 +560,9 @@ def _headline(stats, meta_go, explore, prots, wgcna):
             n_set = wgcna.get("core_set_n")
             mod_card = {"label": "Core module", "value": str(r["module"]),
                         "detail": (f"{int(r['n_core'])} of the top {n_set} · {int(r['n_proteins'])} "
-                                   f"proteins, p={_fmt_p(r['p_adj_BH'])}" if n_set else
+                                   f"proteins, p.adj={_fmt_p(r['p_adj_BH'])}" if n_set else
                                    f"{int(r['n_core'])}/{int(r['n_proteins'])} proteins, "
-                                   f"p={_fmt_p(r['p_adj_BH'])}"), "level": "ok"}
+                                   f"p.adj={_fmt_p(r['p_adj_BH'])}"), "level": "ok"}
         else:
             mod_card = {"label": "Core module", "value": "scattered", "level": "info",
                         "detail": "top-ranked proteins span several modules"}
@@ -605,7 +607,7 @@ def _convergence(prots, wgcna):
     out = {"core_n": core_n, "core_title": "top-ranked signature",
            "core_detail": "recurrence, then Pi-score", "module": str(r["module"]),
            "module_detail": f"{int(r['n_core'])}/{int(r['n_proteins'])} proteins "
-                            f"(p={_fmt_p(r['p_adj_BH'])})",
+                            f"(p.adj={_fmt_p(r['p_adj_BH'])})",
            "contrast": None, "contrast_detail": None, "verdict": None}
 
     ca = wgcna.get("contrast_association")
